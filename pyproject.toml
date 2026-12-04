@@ -1,0 +1,42 @@
+[project]
+name = "netdiag-mcp-server"
+version = "0.1.0"
+description = "Servidor MCP de exemplo com ferramentas seguras de diagnóstico de rede (DNS, ping, HTTP) para agentes de IA."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Luiz Henrique de Jesus", email = "99820459+LuizH12380@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+keywords = ["mcp", "model-context-protocol", "network", "diagnostics", "ai-agents"]
+dependencies = [
+    "mcp>=2.3,<3",
+]
+
+[project.scripts]
+netdiag-mcp = "netdiag_mcp_server.server:main"
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S104", "S105", "S106"]
