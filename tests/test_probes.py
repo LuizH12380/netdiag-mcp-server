@@ -122,7 +122,7 @@ class TestPing:
     @pytest.mark.parametrize("host", ["example.com; rm -rf ~", "-f", "$(id)"])
     def test_invalid_host_runs_nothing(self, host):
         runner = FakeRunner(CommandResult(0, IPUTILS_OK, ""))
-        with pytest.raises(InvalidInputError, match="^Invalid host"):
+        with pytest.raises(InvalidInputError, match=r"^Invalid host"):
             make(runner=runner).ping(host)
         assert runner.calls == []
 
@@ -216,7 +216,7 @@ class TestHttpCheck:
     )
     def test_invalid_url_makes_no_request(self, url):
         fetcher = FakeFetcher(HttpResponse(200, "OK", None))
-        with pytest.raises(InvalidInputError, match="^Invalid URL"):
+        with pytest.raises(InvalidInputError, match=r"^Invalid URL"):
             make(fetcher=fetcher).http_check(url)
         assert fetcher.calls == []
 
