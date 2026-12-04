@@ -24,7 +24,13 @@ def fetcher():
 @pytest.fixture
 async def client(runner, fetcher):
     netdiag = NetDiag(
-        resolver=FakeResolver({"dns.google": ["8.8.8.8", "8.8.4.4"], "lan.example": ["10.1.1.1"]}),
+        resolver=FakeResolver(
+            {
+                "dns.google": ["8.8.8.8", "8.8.4.4"],
+                "example.com": ["93.184.215.14"],
+                "lan.example": ["10.1.1.1"],
+            }
+        ),
         runner=runner,
         fetcher=fetcher,
         clock=FakeClock(step=0.25),
