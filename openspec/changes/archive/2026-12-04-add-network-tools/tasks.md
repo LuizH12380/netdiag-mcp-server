@@ -19,4 +19,4 @@
 ## 4. Entrega
 
 - [x] 4.1 README em pt-BR com registro no Claude Code e em outros clientes MCP e exemplos de chamadas
-- [ ] 4.2 CI (ruff, pytest, `openspec validate --all --strict`) verde no GitHub Actions — pendente: o workflow `.github/workflows/ci.yml` está pronto, mas o push foi recusado porque o token do GitHub não tem o escopo `workflow`; ruff, pytest e `openspec validate --all --strict` passam localmente
+- [x] 4.2 CI (ruff, pytest, `openspec validate --all --strict`) verde no GitHub Actions
