@@ -53,7 +53,7 @@ class TestEnsureDestinationAllowed:
         assert ALLOW_PRIVATE_ENV in message
 
     def test_mixed_answer_is_blocked(self):
-        with pytest.raises(BlockedDestinationError, match="192.168.1.10"):
+        with pytest.raises(BlockedDestinationError, match=r"192\.168\.1\.10"):
             ensure_destination_allowed(
                 "mixed.example", ["8.8.8.8", "192.168.1.10"], allow_private=False
             )
