@@ -56,6 +56,9 @@ Para permitir destinos da rede local (por exemplo, diagnosticar o roteador de ca
 claude mcp add netdiag -e NETDIAG_ALLOW_PRIVATE=1 -- uvx --from git+https://github.com/LuizH12380/netdiag-mcp-server netdiag-mcp
 ```
 
+`uvx` é o atalho de `uv tool run`; se só tiver o `uv`, use
+`claude mcp add netdiag -- uv tool run --from git+https://github.com/LuizH12380/netdiag-mcp-server netdiag-mcp`.
+
 Depois, `claude mcp list` deve mostrar `netdiag` conectado, e o `/mcp` dentro do Claude
 Code lista as três ferramentas.
 
@@ -128,11 +131,13 @@ import anyio
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 
+
 async def main():
     params = StdioServerParameters(command="uv", args=["run", "netdiag-mcp"])
     async with Client(params) as client:
         result = await client.call_tool("http_check", {"url": "https://example.com/"})
         print(result.structured_content)
+
 
 anyio.run(main)
 ```
