@@ -50,7 +50,9 @@ portas ou SSRF contra a rede interna.
   ping 100% de perda + TCP aberto = ICMP filtrado, host no ar).
 - **Resources:** `netdiag://guides/diagnosis` (`text/markdown`, mesmo roteiro, sem
   alvo) e `netdiag://policy` (`application/json`, gerado a partir da configuração do
-  `NetDiag` em uso). Texto para o agente em inglês, como as descrições das ferramentas.
+  `NetDiag` em uso). As portas vão em forma compacta (`"22,443,8000-8100"`) para que
+  uma allowlist ampla como `1-65535` não gaste o contexto do agente. Texto para o
+  agente em inglês, como as descrições das ferramentas.
 - **Módulo `guide.py`:** gera o texto do roteiro sem depender do SDK MCP; `server.py`
   só registra prompt e resources.
 
