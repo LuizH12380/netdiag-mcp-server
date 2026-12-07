@@ -6,7 +6,7 @@ from mcp import Client
 from netdiag_mcp_server.probes import CommandResult, HttpResponse, NetDiag
 from netdiag_mcp_server.server import build_server
 
-from .fakes import IPUTILS_OK, FakeClock, FakeFetcher, FakeResolver, FakeRunner
+from .fakes import IPUTILS_OK, FakeClock, FakeConnector, FakeFetcher, FakeResolver, FakeRunner
 
 pytestmark = pytest.mark.anyio
 
@@ -22,7 +22,12 @@ def fetcher():
 
 
 @pytest.fixture
-async def client(runner, fetcher):
+def connector():
+    return FakeConnector()
+
+
+@pytest.fixture
+async def client(runner, fetcher, connector):
     netdiag = NetDiag(
         resolver=FakeResolver(
             {
@@ -33,6 +38,7 @@ async def client(runner, fetcher):
         ),
         runner=runner,
         fetcher=fetcher,
+        connector=connector,
         clock=FakeClock(step=0.25),
     )
     async with Client(build_server(netdiag)) as c:
@@ -43,9 +49,9 @@ def _text(result) -> str:
     return " ".join(getattr(block, "text", "") for block in result.content)
 
 
-async def test_lists_three_well_described_read_only_tools(client):
+async def test_lists_four_well_described_read_only_tools(client):
     tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-    assert set(tools) == {"dns_lookup", "ping", "http_check"}
+    assert set(tools) == {"dns_lookup", "ping", "tcp_check", "http_check"}
     for tool in tools.values():
         assert tool.description and len(tool.description) > 80
         assert "NETDIAG_ALLOW_PRIVATE" in tool.description
@@ -134,3 +140,51 @@ async def test_unknown_host_is_actionable(client):
     result = await client.call_tool("dns_lookup", {"host": "nope.example"})
     assert result.is_error is True
     assert "Could not resolve host" in _text(result)
+
+
+async def test_tcp_check_schema_publishes_limits_and_allowlist(client):
+    tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+    tool = tools["tcp_check"]
+    assert tool.input_schema["required"] == ["host", "port"]
+    port = tool.input_schema["properties"]["port"]
+    assert (port["minimum"], port["maximum"]) == (1, 65535)
+    timeout = tool.input_schema["properties"]["timeout_seconds"]
+    assert (timeout["minimum"], timeout["maximum"], timeout["default"]) == (1, 10, 5)
+    assert "NETDIAG_TCP_PORTS" in tool.description
+    assert "443" in tool.description
+
+
+async def test_tcp_check_open(client, connector):
+    result = await client.call_tool("tcp_check", {"host": "example.com", "port": 443})
+    assert result.is_error is False
+    assert result.structured_content == {
+        "host": "example.com",
+        "address": "93.184.215.14",
+        "port": 443,
+        "status": "open",
+        "elapsed_ms": 250.0,
+        "detail": None,
+    }
+    assert connector.calls == [("93.184.215.14", 443, 5.0)]
+
+
+async def test_tcp_check_refused_is_not_an_error(client, connector):
+    connector.error = ConnectionRefusedError(111, "Connection refused")
+    result = await client.call_tool("tcp_check", {"host": "8.8.8.8", "port": 22})
+    assert result.is_error is False
+    assert result.structured_content["status"] == "refused"
+
+
+async def test_tcp_check_port_outside_allowlist_is_actionable(client, connector):
+    result = await client.call_tool("tcp_check", {"host": "example.com", "port": 3306})
+    assert result.is_error is True
+    assert "NETDIAG_TCP_PORTS" in _text(result)
+    assert "443" in _text(result)
+    assert connector.calls == []
+
+
+async def test_tcp_check_blocks_metadata_endpoint(client, connector):
+    result = await client.call_tool("tcp_check", {"host": "169.254.169.254", "port": 80})
+    assert result.is_error is True
+    assert "NETDIAG_ALLOW_PRIVATE" in _text(result)
+    assert connector.calls == []
