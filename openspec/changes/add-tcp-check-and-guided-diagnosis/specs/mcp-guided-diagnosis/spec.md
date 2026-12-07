@@ -19,7 +19,7 @@ The server MUST validate the prompt `target` with the same host and URL rules us
 - **THEN** o servidor devolve erro e nenhum texto de prompt é gerado
 
 ### Requirement: Resources de guia e política
-The server SHALL expose a Markdown resource `netdiag://guides/diagnosis` with the same diagnosis playbook without a specific target, and a JSON resource `netdiag://policy` describing the effective policy (`allow_private` and the allowed TCP ports) of the running server.
+The server SHALL expose a Markdown resource `netdiag://guides/diagnosis` with the same diagnosis playbook without a specific target, and a JSON resource `netdiag://policy` describing the effective policy of the running server: `allow_private` as a boolean and the allowed TCP ports as a compact string of ports and ranges.
 
 #### Scenario: Leitura do guia
 - **WHEN** o cliente lê `netdiag://guides/diagnosis`
@@ -27,4 +27,4 @@ The server SHALL expose a Markdown resource `netdiag://guides/diagnosis` with th
 
 #### Scenario: Leitura da política
 - **WHEN** o servidor roda com `NETDIAG_TCP_PORTS` = `22,443` e sem `NETDIAG_ALLOW_PRIVATE`
-- **THEN** `netdiag://policy` devolve JSON com `allow_private` = false e `tcp_ports` = `[22, 443]`
+- **THEN** `netdiag://policy` devolve JSON com `allow_private` = false e `tcp_ports` = `"22,443"`
