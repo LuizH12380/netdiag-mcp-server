@@ -2,25 +2,35 @@
 
 from __future__ import annotations
 
+import json
 import os
 from typing import Annotated
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.shared.exceptions import MCPError
+from mcp.types import INVALID_PARAMS, ToolAnnotations
 from pydantic import Field
 
-from . import __version__
+from . import __version__, guide
 from .errors import NetdiagError
-from .models import DnsLookupResult, HttpCheckResult, PingResult
-from .policy import ALLOW_PRIVATE_ENV, allow_private_from_env
+from .models import DnsLookupResult, HttpCheckResult, PingResult, TcpCheckResult
+from .policy import (
+    ALLOW_PRIVATE_ENV,
+    TCP_PORTS_ENV,
+    allow_private_from_env,
+    describe_ports,
+    tcp_ports_from_env,
+)
 from .probes import NetDiag
 from .validation import (
     DEFAULT_COUNT,
     DEFAULT_TIMEOUT_SECONDS,
     MAX_COUNT,
+    MAX_PORT,
     MAX_TIMEOUT_SECONDS,
     MIN_COUNT,
+    MIN_PORT,
     MIN_TIMEOUT_SECONDS,
 )
 
@@ -32,8 +42,11 @@ _POLICY = (
 
 INSTRUCTIONS = (
     "Safe, read-only network diagnostics. Use dns_lookup to check if a name resolves, "
-    "ping to measure reachability, latency and packet loss of a host, and http_check to see "
-    "the HTTP status and response time of a URL (redirects are reported, not followed). " + _POLICY
+    "ping to measure reachability, latency and packet loss of a host, tcp_check to see if "
+    "a TCP port accepts connections, and http_check to see the HTTP status and response "
+    "time of a URL (redirects are reported, not followed). For a full diagnosis, run them "
+    f"in this order: dns_lookup -> ping -> tcp_check -> http_check (see the "
+    f"'{guide.PROMPT_NAME}' prompt and the {guide.GUIDE_URI} resource). " + _POLICY
 )
 
 DNS_LOOKUP_DESCRIPTION = (
@@ -54,6 +67,19 @@ HTTP_CHECK_DESCRIPTION = (
     "check it next. 4xx/5xx statuses are normal results. timeout_seconds is "
     f"{MIN_TIMEOUT_SECONDS}-{MAX_TIMEOUT_SECONDS} (default 5). " + _POLICY
 )
+
+
+def tcp_check_description(tcp_ports: frozenset[int]) -> str:
+    return (
+        "Try a single TCP handshake to host:port and report status: open (connection "
+        "accepted, with elapsed_ms), refused (host up, nothing listening), timeout (no "
+        "answer: filtered by a firewall or host down) or unreachable. Nothing is sent after "
+        "the handshake. Use it when ping shows 100% loss (ICMP is often blocked) or to check "
+        "non-HTTP services. Only these TCP ports are allowed by this server: "
+        f"{describe_ports(tcp_ports)} (configured by the operator with {TCP_PORTS_ENV}). "
+        f"timeout_seconds is {MIN_TIMEOUT_SECONDS}-{MAX_TIMEOUT_SECONDS} (default 5). " + _POLICY
+    )
+
 
 _READ_ONLY = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True
@@ -97,6 +123,33 @@ def build_server(netdiag: NetDiag) -> MCPServer:
     ) -> PingResult:
         return _call(netdiag.ping, host, count)
 
+    @mcp.tool(
+        title="TCP port check",
+        description=tcp_check_description(netdiag.tcp_ports),
+        annotations=_READ_ONLY,
+    )
+    def tcp_check(
+        host: HostParam,
+        port: Annotated[
+            int,
+            Field(
+                description="TCP port to check, e.g. 443. Must be in the server allowlist.",
+                ge=MIN_PORT,
+                le=MAX_PORT,
+            ),
+        ],
+        timeout_seconds: Annotated[
+            float,
+            Field(
+                description="Maximum time to wait for the handshake "
+                f"({MIN_TIMEOUT_SECONDS}-{MAX_TIMEOUT_SECONDS} seconds).",
+                ge=MIN_TIMEOUT_SECONDS,
+                le=MAX_TIMEOUT_SECONDS,
+            ),
+        ] = DEFAULT_TIMEOUT_SECONDS,
+    ) -> TcpCheckResult:
+        return _call(netdiag.tcp_check, host, port, timeout_seconds)
+
     @mcp.tool(title="HTTP check", description=HTTP_CHECK_DESCRIPTION, annotations=_READ_ONLY)
     def http_check(
         url: Annotated[
@@ -119,14 +172,59 @@ def build_server(netdiag: NetDiag) -> MCPServer:
     ) -> HttpCheckResult:
         return _call(netdiag.http_check, url, timeout_seconds)
 
+    @mcp.prompt(
+        name=guide.PROMPT_NAME,
+        title="Guided network diagnosis",
+        description=guide.PROMPT_DESCRIPTION,
+    )
+    def guided_diagnosis(
+        target: Annotated[str, Field(description=guide.TARGET_DESCRIPTION)],
+    ) -> str:
+        try:
+            return guide.render_prompt(target)
+        except NetdiagError as exc:
+            raise MCPError(INVALID_PARAMS, str(exc)) from exc
+
+    @mcp.resource(
+        guide.GUIDE_URI,
+        name="diagnosis_guide",
+        title="Guided network diagnosis playbook",
+        description="Order of tool calls (dns -> ping -> tcp -> http), stop conditions and "
+        "how to interpret combined results.",
+        mime_type="text/markdown",
+    )
+    def diagnosis_guide() -> str:
+        return guide.GUIDE_MARKDOWN
+
+    @mcp.resource(
+        guide.POLICY_URI,
+        name="policy",
+        title="Effective netdiag policy",
+        description="Whether non-public destinations are allowed and which TCP ports "
+        "tcp_check may probe on this server.",
+        mime_type="application/json",
+    )
+    def policy() -> str:
+        document = guide.policy_document(
+            allow_private=netdiag.allow_private, tcp_ports=netdiag.tcp_ports
+        )
+        return json.dumps(document)
+
     return mcp
 
 
 def create_default_server() -> MCPServer:
-    netdiag = NetDiag(allow_private=allow_private_from_env(os.environ))
+    netdiag = NetDiag(
+        allow_private=allow_private_from_env(os.environ),
+        tcp_ports=tcp_ports_from_env(os.environ),
+    )
     return build_server(netdiag)
 
 
 def main() -> None:
     """Ponto de entrada do comando `netdiag-mcp` (transporte stdio)."""
-    create_default_server().run("stdio")
+    try:
+        server = create_default_server()
+    except ValueError as exc:  # configuração inválida: falha segura, sem traceback
+        raise SystemExit(f"netdiag-mcp: {exc}") from None
+    server.run("stdio")
