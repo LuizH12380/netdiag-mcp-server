@@ -97,6 +97,9 @@ Direto do GitHub (sem clonar):
 claude mcp add netdiag -- uvx --from git+https://github.com/LuizH12380/netdiag-mcp-server netdiag-mcp
 ```
 
+`uvx` é o atalho de `uv tool run`; se o seu `uv` não instalou o `uvx`, troque
+`uvx` por `uv tool run` no comando.
+
 A partir de um clone local, com `uv run` (útil durante o desenvolvimento):
 
 ```bash
