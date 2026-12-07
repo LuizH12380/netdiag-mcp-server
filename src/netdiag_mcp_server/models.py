@@ -1,5 +1,7 @@
 """Resultados estruturados das ferramentas (viram `structuredContent` no MCP)."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -27,3 +29,18 @@ class HttpCheckResult(BaseModel):
     redirect_location: str | None = Field(
         description="Location header for 3xx responses (redirects are not followed)."
     )
+
+
+class TcpCheckResult(BaseModel):
+    host: str = Field(description="Normalized host requested by the caller.")
+    address: str = Field(description="IP address the TCP handshake was attempted against.")
+    port: int = Field(description="TCP port that was checked.")
+    status: Literal["open", "refused", "timeout", "unreachable"] = Field(
+        description="open: handshake completed; refused: the host answered with a reset "
+        "(nothing listening); timeout: no answer (often a firewall dropping packets); "
+        "unreachable: the network or host could not be reached."
+    )
+    elapsed_ms: float | None = Field(
+        description="Handshake time in ms when status is open, otherwise null."
+    )
+    detail: str | None = Field(description="Why the port is not open (null when open).")

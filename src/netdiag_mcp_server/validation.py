@@ -17,6 +17,7 @@ MAX_HOST_LENGTH = 253
 MAX_URL_LENGTH = 2048
 MIN_COUNT, MAX_COUNT, DEFAULT_COUNT = 1, 10, 4
 MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_SECONDS = 1, 10, 5
+MIN_PORT, MAX_PORT = 1, 65535
 ALLOWED_SCHEMES = frozenset({"http", "https"})
 
 _LABEL = r"(?!-)[a-z0-9-]{1,63}(?<!-)"
@@ -123,3 +124,7 @@ def validate_timeout(timeout_seconds: float) -> float:
             integer=False,
         )
     )
+
+
+def validate_port(port: int) -> int:
+    return int(_validate_bounded_number("port", port, MIN_PORT, MAX_PORT, integer=True))

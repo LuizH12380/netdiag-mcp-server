@@ -14,6 +14,10 @@ class BlockedDestinationError(NetdiagError):
     """Destino recusado pela política de segurança (endereço não público)."""
 
 
+class BlockedPortError(NetdiagError):
+    """Porta TCP fora da allowlist configurada em NETDIAG_TCP_PORTS."""
+
+
 class ResolutionError(NetdiagError):
     """Falha ao resolver um nome no DNS."""
 

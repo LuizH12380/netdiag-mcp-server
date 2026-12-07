@@ -1,4 +1,4 @@
-"""Sondas de diagnóstico (DNS, ping, HTTP) com dependências injetáveis.
+"""Sondas de diagnóstico (DNS, ping, TCP, HTTP) com dependências injetáveis.
 
 `NetDiag` aplica sempre a mesma sequência: validar entrada -> resolver ->
 aplicar a política de destinos -> executar a sonda com limites.
@@ -17,20 +17,21 @@ from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
 from .errors import ProbeError, ResolutionError
-from .models import DnsLookupResult, HttpCheckResult, PingResult
-from .policy import ensure_destination_allowed
+from .models import DnsLookupResult, HttpCheckResult, PingResult, TcpCheckResult
+from .policy import DEFAULT_TCP_PORTS, ensure_destination_allowed, ensure_port_allowed
 from .validation import (
     DEFAULT_COUNT,
     DEFAULT_TIMEOUT_SECONDS,
     validate_count,
     validate_host,
+    validate_port,
     validate_timeout,
     validate_url,
 )
 
 PING_REPLY_TIMEOUT_SECONDS = 2
 PING_EXTRA_SECONDS = 5
-USER_AGENT = "netdiag-mcp-server/0.1 (+https://github.com/LuizH12380/netdiag-mcp-server)"
+USER_AGENT = "netdiag-mcp-server/0.2 (+https://github.com/LuizH12380/netdiag-mcp-server)"
 
 
 class CommandResult(NamedTuple):
@@ -48,6 +49,7 @@ class HttpResponse(NamedTuple):
 Resolver = Callable[[str], list[str]]
 Runner = Callable[[Sequence[str], float], CommandResult]
 Fetcher = Callable[[str, float], HttpResponse]
+Connector = Callable[[str, int, float], None]
 Clock = Callable[[], float]
 
 
@@ -66,6 +68,12 @@ def run_command(argv: Sequence[str], timeout: float) -> CommandResult:
         list(argv), capture_output=True, text=True, timeout=timeout, check=False, shell=False
     )
     return CommandResult(completed.returncode, completed.stdout, completed.stderr)
+
+
+def socket_connect(address: str, port: int, timeout: float) -> None:
+    """Completa um handshake TCP com o IP informado e fecha a conexão (nada é enviado)."""
+    with socket.create_connection((address, port), timeout=timeout):
+        pass
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -138,14 +146,18 @@ class NetDiag:
         resolver: Resolver = system_resolve,
         runner: Runner = run_command,
         fetcher: Fetcher = urllib_fetch,
+        connector: Connector = socket_connect,
         clock: Clock = time.perf_counter,
         allow_private: bool = False,
+        tcp_ports: frozenset[int] = DEFAULT_TCP_PORTS,
     ) -> None:
         self._resolver = resolver
         self._runner = runner
         self._fetcher = fetcher
+        self._connector = connector
         self._clock = clock
         self.allow_private = allow_private
+        self.tcp_ports = tcp_ports
 
     def _resolve_allowed(self, host: str) -> list[str]:
         """Resolve um host JÁ validado e aplica a política. Retorna endereços únicos."""
@@ -220,3 +232,27 @@ class NetDiag:
             elapsed_ms=elapsed_ms,
             redirect_location=response.location,
         )
+
+    def tcp_check(
+        self, host: str, port: int, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+    ) -> TcpCheckResult:
+        normalized = validate_host(host)
+        port = validate_port(port)
+        timeout = validate_timeout(timeout_seconds)
+        ensure_port_allowed(port, self.tcp_ports)
+        address = self._resolve_allowed(normalized)[0]
+        base = {"host": normalized, "address": address, "port": port}
+        started = self._clock()
+        try:
+            self._connector(address, port, timeout)
+        except ConnectionRefusedError as exc:
+            detail = exc.strerror or "Connection refused"
+            return TcpCheckResult(**base, status="refused", elapsed_ms=None, detail=detail)
+        except TimeoutError:
+            detail = f"No answer within {timeout:g}s (port filtered or host down)."
+            return TcpCheckResult(**base, status="timeout", elapsed_ms=None, detail=detail)
+        except OSError as exc:
+            detail = exc.strerror or str(exc) or type(exc).__name__
+            return TcpCheckResult(**base, status="unreachable", elapsed_ms=None, detail=detail)
+        elapsed_ms = round((self._clock() - started) * 1000, 1)
+        return TcpCheckResult(**base, status="open", elapsed_ms=elapsed_ms, detail=None)
