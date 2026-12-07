@@ -1,0 +1,27 @@
+name: Relato de bug
+description: Algo não funciona como descrito na spec ou no README.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: O que aconteceu
+      description: Ferramenta chamada, argumentos e resultado obtido (sem dados sensíveis).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: O que era esperado
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versão ou commit
+      placeholder: v0.2.0
+  - type: input
+    id: client
+    attributes:
+      label: Cliente MCP e sistema operacional
+      placeholder: Claude Code 2.x no Ubuntu 24.04

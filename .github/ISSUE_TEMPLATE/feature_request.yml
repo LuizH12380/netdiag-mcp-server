@@ -1,0 +1,16 @@
+name: Sugestão de funcionalidade
+description: Nova ferramenta, prompt ou melhoria.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema que resolve
+      description: Que pergunta de diagnóstico o agente ainda não consegue responder?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposta
+      description: Comportamento esperado e impacto na política de segurança.
