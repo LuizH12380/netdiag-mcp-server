@@ -76,6 +76,19 @@ class FakeFetcher:
         return self.response
 
 
+@dataclass
+class FakeConnector:
+    """Simula o handshake TCP: sucesso por padrão ou levanta `error`."""
+
+    error: BaseException | None = None
+    calls: list[tuple[str, int, float]] = field(default_factory=list)
+
+    def __call__(self, address: str, port: int, timeout: float) -> None:
+        self.calls.append((address, port, timeout))
+        if self.error is not None:
+            raise self.error
+
+
 class FakeClock:
     """Relógio determinístico: cada leitura avança `step` segundos."""
 
