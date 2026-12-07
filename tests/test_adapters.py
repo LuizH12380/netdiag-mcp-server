@@ -1,12 +1,13 @@
 """Adaptadores reais (subprocess e urllib) exercitados só com recursos locais."""
 
+import socket
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from netdiag_mcp_server.probes import run_command, system_resolve, urllib_fetch
+from netdiag_mcp_server.probes import run_command, socket_connect, system_resolve, urllib_fetch
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -59,3 +60,16 @@ def test_run_command_captures_output_without_shell():
 
 def test_system_resolve_ip_literal_without_network():
     assert system_resolve("127.0.0.1") == ["127.0.0.1"]
+
+
+def test_socket_connect_to_local_listener():
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        assert socket_connect("127.0.0.1", port, 2) is None
+
+
+def test_socket_connect_refused_on_closed_port():
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+    with pytest.raises(ConnectionRefusedError):
+        socket_connect("127.0.0.1", port, 2)
