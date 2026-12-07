@@ -5,6 +5,7 @@ Usa apenas endereços IP literais, então não há resolução DNS nem tráfego 
 
 import json
 import socket
+import subprocess
 import sys
 
 import pytest
@@ -54,3 +55,18 @@ async def test_stdio_invalid_port_allowlist_prevents_startup():
     with pytest.raises((MCPError, OSError, ExceptionGroup)):
         async with Client(_params({"NETDIAG_TCP_PORTS": "80,abc"})) as client:
             await client.list_tools()
+
+
+def test_invalid_port_allowlist_exits_with_clear_message():
+    completed = subprocess.run(
+        [sys.executable, "-m", "netdiag_mcp_server"],
+        env={"NETDIAG_TCP_PORTS": "80,abc"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert completed.returncode == 1
+    assert "NETDIAG_TCP_PORTS" in completed.stderr
+    assert "'abc'" in completed.stderr
+    assert "Traceback" not in completed.stderr
