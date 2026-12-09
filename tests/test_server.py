@@ -93,12 +93,20 @@ async def test_http_check_reports_redirect(client, fetcher):
     assert result.is_error is False
     assert result.structured_content == {
         "url": "https://example.com/",
+        "address": "93.184.215.14",
         "status_code": 301,
         "reason": "Moved Permanently",
         "elapsed_ms": 250.0,
         "redirect_location": "https://www.example.com/",
     }
-    assert fetcher.calls == [("https://example.com/", 5.0)]
+    assert fetcher.calls == [("https://example.com/", "93.184.215.14", 5.0)]
+
+
+async def test_http_check_port_outside_allowlist_is_actionable(client, fetcher):
+    result = await client.call_tool("http_check", {"url": "http://example.com:6379/"})
+    assert result.is_error is True
+    assert "NETDIAG_TCP_PORTS" in _text(result)
+    assert fetcher.calls == []
 
 
 async def test_injection_attempt_is_tool_error_and_runs_nothing(client, runner):

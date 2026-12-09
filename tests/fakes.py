@@ -66,10 +66,10 @@ class FakeRunner:
 class FakeFetcher:
     response: HttpResponse | None = None
     error: BaseException | None = None
-    calls: list[tuple[str, float]] = field(default_factory=list)
+    calls: list[tuple[str, str, float]] = field(default_factory=list)
 
-    def __call__(self, url: str, timeout: float) -> HttpResponse:
-        self.calls.append((url, timeout))
+    def __call__(self, url: str, address: str, timeout: float) -> HttpResponse:
+        self.calls.append((url, address, timeout))
         if self.error is not None:
             raise self.error
         assert self.response is not None

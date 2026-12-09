@@ -4,10 +4,12 @@ import pytest
 
 from netdiag_mcp_server.errors import (
     BlockedDestinationError,
+    BlockedPortError,
     InvalidInputError,
     ProbeError,
     ResolutionError,
 )
+from netdiag_mcp_server.policy import DEFAULT_TCP_PORTS
 from netdiag_mcp_server.probes import (
     PING_REPLY_TIMEOUT_SECONDS,
     CommandResult,
@@ -34,13 +36,14 @@ PUBLIC_TABLE = {
 }
 
 
-def make(allow_private=False, runner=None, fetcher=None, resolver=None):
+def make(allow_private=False, runner=None, fetcher=None, resolver=None, tcp_ports=None):
     return NetDiag(
         resolver=resolver or FakeResolver(dict(PUBLIC_TABLE)),
         runner=runner or FakeRunner(CommandResult(0, IPUTILS_OK, "")),
         fetcher=fetcher or FakeFetcher(HttpResponse(200, "OK", None)),
         clock=FakeClock(step=0.12),
         allow_private=allow_private,
+        tcp_ports=tcp_ports or DEFAULT_TCP_PORTS,
     )
 
 
@@ -177,17 +180,61 @@ class TestHttpCheck:
         result = make(fetcher=fetcher).http_check("https://example.com/")
         assert result.model_dump() == {
             "url": "https://example.com/",
+            "address": "93.184.215.14",
             "status_code": 200,
             "reason": "OK",
             "elapsed_ms": 120.0,
             "redirect_location": None,
         }
-        assert fetcher.calls == [("https://example.com/", 5.0)]
+        assert fetcher.calls == [("https://example.com/", "93.184.215.14", 5.0)]
+
+    def test_connects_to_validated_ip_without_second_resolution(self):
+        resolver = FakeResolver(dict(PUBLIC_TABLE))
+        fetcher = FakeFetcher(HttpResponse(200, "OK", None))
+        make(fetcher=fetcher, resolver=resolver).http_check("http://dns.google/")
+        assert fetcher.calls == [("http://dns.google/", "8.8.8.8", 5.0)]
+        assert resolver.calls == ["dns.google"]
+
+    def test_ipv6_literal_url_is_contacted_directly(self):
+        resolver = FakeResolver({})
+        fetcher = FakeFetcher(HttpResponse(200, "OK", None))
+        result = make(fetcher=fetcher, resolver=resolver).http_check("https://[2001:4860::8888]/")
+        assert result.address == "2001:4860::8888"
+        assert resolver.calls == []
+
+    @pytest.mark.parametrize(
+        "url", ["http://example.com:6379/", "https://example.com:3306/x", "http://example.com:1/"]
+    )
+    def test_port_outside_allowlist_is_refused_before_resolution(self, url):
+        resolver = FakeResolver(dict(PUBLIC_TABLE))
+        fetcher = FakeFetcher(HttpResponse(200, "OK", None))
+        with pytest.raises(BlockedPortError, match="NETDIAG_TCP_PORTS"):
+            make(fetcher=fetcher, resolver=resolver).http_check(url)
+        assert resolver.calls == []
+        assert fetcher.calls == []
+
+    @pytest.mark.parametrize(
+        ("url", "allowed"),
+        [("http://example.com/", False), ("https://example.com/", True)],
+    )
+    def test_scheme_default_port_is_checked(self, url, allowed):
+        fetcher = FakeFetcher(HttpResponse(200, "OK", None))
+        netdiag = make(fetcher=fetcher, tcp_ports=frozenset({443}))
+        if allowed:
+            assert netdiag.http_check(url).status_code == 200
+        else:
+            with pytest.raises(BlockedPortError, match="port 80 "):
+                netdiag.http_check(url)
+
+    def test_allowed_custom_port(self):
+        fetcher = FakeFetcher(HttpResponse(200, "OK", None))
+        make(fetcher=fetcher).http_check("https://example.com:8443/")
+        assert fetcher.calls[0][1] == "93.184.215.14"
 
     def test_custom_timeout(self):
         fetcher = FakeFetcher(HttpResponse(200, "OK", None))
         make(fetcher=fetcher).http_check("https://example.com/", timeout_seconds=2)
-        assert fetcher.calls[0][1] == 2.0
+        assert fetcher.calls[0][2] == 2.0
 
     def test_http_error_status_is_a_result(self):
         fetcher = FakeFetcher(HttpResponse(503, "Service Unavailable", None))
