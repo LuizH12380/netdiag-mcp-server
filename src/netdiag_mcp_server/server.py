@@ -60,13 +60,20 @@ PING_DESCRIPTION = (
     "(default 4) and each reply waits at most 2 seconds. 100% packet loss is a normal "
     "result (the host did not answer), not an error. " + _POLICY
 )
-HTTP_CHECK_DESCRIPTION = (
-    "Make a single HTTP GET request to an http(s) URL and report the status code, reason "
-    "phrase and response time in milliseconds; the body is not downloaded. Redirects are "
-    "NOT followed: 3xx responses return redirect_location so you can decide whether to "
-    "check it next. 4xx/5xx statuses are normal results. timeout_seconds is "
-    f"{MIN_TIMEOUT_SECONDS}-{MAX_TIMEOUT_SECONDS} (default 5). " + _POLICY
-)
+
+
+def http_check_description(tcp_ports: frozenset[int]) -> str:
+    return (
+        "Make a single HTTP GET request to an http(s) URL and report the contacted IP "
+        "address, status code, reason phrase and response time in milliseconds; the body is "
+        "not downloaded. The connection goes to the IP approved by the policy (no second DNS "
+        "lookup), while the Host header, TLS SNI and certificate check keep the URL host. "
+        "Redirects are NOT followed: 3xx responses return redirect_location so you can decide "
+        "whether to check it next. 4xx/5xx statuses are normal results. The URL port (or "
+        "80/443 by scheme) must be one of: "
+        f"{describe_ports(tcp_ports)} (configured by the operator with {TCP_PORTS_ENV}). "
+        f"timeout_seconds is {MIN_TIMEOUT_SECONDS}-{MAX_TIMEOUT_SECONDS} (default 5). " + _POLICY
+    )
 
 
 def tcp_check_description(tcp_ports: frozenset[int]) -> str:
@@ -150,7 +157,11 @@ def build_server(netdiag: NetDiag) -> MCPServer:
     ) -> TcpCheckResult:
         return _call(netdiag.tcp_check, host, port, timeout_seconds)
 
-    @mcp.tool(title="HTTP check", description=HTTP_CHECK_DESCRIPTION, annotations=_READ_ONLY)
+    @mcp.tool(
+        title="HTTP check",
+        description=http_check_description(netdiag.tcp_ports),
+        annotations=_READ_ONLY,
+    )
     def http_check(
         url: Annotated[
             str,

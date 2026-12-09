@@ -6,15 +6,16 @@ aplicar a política de destinos -> executar a sonda com limites.
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import re
 import socket
+import ssl
 import subprocess
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
+from urllib.parse import urlsplit
 
 from .errors import ProbeError, ResolutionError
 from .models import DnsLookupResult, HttpCheckResult, PingResult, TcpCheckResult
@@ -29,9 +30,11 @@ from .validation import (
     validate_url,
 )
 
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
 PING_REPLY_TIMEOUT_SECONDS = 2
 PING_EXTRA_SECONDS = 5
-USER_AGENT = "netdiag-mcp-server/0.2 (+https://github.com/LuizH12380/netdiag-mcp-server)"
+USER_AGENT = "netdiag-mcp-server/0.3 (+https://github.com/LuizH12380/netdiag-mcp-server)"
 
 
 class CommandResult(NamedTuple):
@@ -48,7 +51,7 @@ class HttpResponse(NamedTuple):
 
 Resolver = Callable[[str], list[str]]
 Runner = Callable[[Sequence[str], float], CommandResult]
-Fetcher = Callable[[str, float], HttpResponse]
+Fetcher = Callable[[str, str, float], HttpResponse]
 Connector = Callable[[str, int, float], None]
 Clock = Callable[[], float]
 
@@ -76,29 +79,62 @@ def socket_connect(address: str, port: int, timeout: float) -> None:
         pass
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """Conexão HTTP ao IP informado; o nome da URL só vai no cabeçalho Host."""
+
+    def __init__(self, host: str, port: int, address: str, timeout: float) -> None:
+        super().__init__(host, port, timeout=timeout)
+        self._address = address
+
+    def connect(self) -> None:
+        self.sock = socket.create_connection((self._address, self.port), self.timeout)
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Conexão HTTPS ao IP informado, com SNI e verificação de certificado pelo nome."""
+
+    def __init__(
+        self, host: str, port: int, address: str, timeout: float, context: ssl.SSLContext
+    ) -> None:
+        super().__init__(host, port, timeout=timeout, context=context)
+        self._address = address
+        self._ssl_context = context
+
+    def connect(self) -> None:
+        raw = socket.create_connection((self._address, self.port), self.timeout)
+        try:
+            self.sock = self._ssl_context.wrap_socket(raw, server_hostname=self.host)
+        except BaseException:
+            raw.close()
+            raise
 
 
-def urllib_fetch(url: str, timeout: float) -> HttpResponse:
-    """GET único, sem seguir redirecionamentos e sem ler o corpo."""
-    request = urllib.request.Request(url, method="GET", headers={"User-Agent": USER_AGENT})  # noqa: S310
+def pinned_fetch(
+    url: str, address: str, timeout: float, *, context: ssl.SSLContext | None = None
+) -> HttpResponse:
+    """GET único ao IP já validado, sem nova resolução DNS, sem seguir redirecionamentos e
+    sem ler o corpo. O nome da URL continua no Host, no SNI e na verificação do certificado."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = parts.hostname or ""
+    port = parts.port or DEFAULT_PORTS[scheme]
+    path = parts.path or "/"
+    if parts.query:
+        path = f"{path}?{parts.query}"
+    if scheme == "https":
+        conn: http.client.HTTPConnection = _PinnedHTTPSConnection(
+            host, port, address, timeout, context or ssl.create_default_context()
+        )
+    else:
+        conn = _PinnedHTTPConnection(host, port, address, timeout)
     try:
-        with _OPENER.open(request, timeout=timeout) as response:
-            return HttpResponse(response.status, response.reason, response.headers.get("Location"))
-    except urllib.error.HTTPError as exc:
-        with exc:
-            return HttpResponse(exc.code, str(exc.reason), exc.headers.get("Location"))
-    except urllib.error.URLError as exc:
-        if isinstance(exc.reason, TimeoutError):
-            raise TimeoutError(str(exc.reason)) from exc
-        if isinstance(exc.reason, OSError):
-            raise exc.reason from exc
-        raise
+        conn.request("GET", path, headers={"User-Agent": USER_AGENT, "Connection": "close"})
+        response = conn.getresponse()
+        return HttpResponse(response.status, response.reason, response.getheader("Location"))
+    except http.client.HTTPException as exc:
+        raise OSError(f"invalid HTTP response ({type(exc).__name__})") from exc
+    finally:
+        conn.close()
 
 
 # --- Parser do ping ----------------------------------------------------------
@@ -145,7 +181,7 @@ class NetDiag:
         *,
         resolver: Resolver = system_resolve,
         runner: Runner = run_command,
-        fetcher: Fetcher = urllib_fetch,
+        fetcher: Fetcher = pinned_fetch,
         connector: Connector = socket_connect,
         clock: Clock = time.perf_counter,
         allow_private: bool = False,
@@ -212,10 +248,11 @@ class NetDiag:
     ) -> HttpCheckResult:
         target = validate_url(url)
         timeout = validate_timeout(timeout_seconds)
-        self._resolve_allowed(target.host)
+        ensure_port_allowed(target.port or DEFAULT_PORTS[target.scheme], self.tcp_ports)
+        address = self._resolve_allowed(target.host)[0]
         started = self._clock()
         try:
-            response = self._fetcher(target.url, timeout)
+            response = self._fetcher(target.url, address, timeout)
         except TimeoutError as exc:
             raise ProbeError(
                 f"HTTP check to {target.url!r} timed out after {timeout:g}s. "
@@ -227,6 +264,7 @@ class NetDiag:
         elapsed_ms = round((self._clock() - started) * 1000, 1)
         return HttpCheckResult(
             url=target.url,
+            address=address,
             status_code=response.status,
             reason=response.reason,
             elapsed_ms=elapsed_ms,

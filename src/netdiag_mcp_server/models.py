@@ -23,6 +23,10 @@ class PingResult(BaseModel):
 
 class HttpCheckResult(BaseModel):
     url: str = Field(description="URL that was requested.")
+    address: str = Field(
+        description="IP address that was contacted (the one approved by the policy; the "
+        "name is not resolved again)."
+    )
     status_code: int = Field(description="HTTP status code returned by the server.")
     reason: str = Field(description="HTTP reason phrase.")
     elapsed_ms: float = Field(description="Time until response headers were received, in ms.")

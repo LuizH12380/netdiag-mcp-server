@@ -72,6 +72,7 @@ async def test_input_schemas_publish_limits(client):
     assert tools["ping"].input_schema["required"] == ["host"]
     assert tools["http_check"].input_schema["required"] == ["url"]
     assert tools["dns_lookup"].input_schema["required"] == ["host"]
+    assert "NETDIAG_TCP_PORTS" in tools["http_check"].description
 
 
 async def test_dns_lookup(client):
