@@ -11,6 +11,7 @@ authors = [
 requires-python = ">=3.12"
 keywords = ["mcp", "model-context-protocol", "network", "diagnostics", "ai-agents"]
 dependencies = [
+    "cryptography>=46",
     "mcp>=2.3,<3",
 ]
 
