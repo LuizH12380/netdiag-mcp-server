@@ -6,6 +6,7 @@ aplicar a política de destinos -> executar a sonda com limites.
 
 from __future__ import annotations
 
+import datetime as dt
 import http.client
 import ipaddress
 import re
@@ -18,8 +19,15 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from .errors import ProbeError, ResolutionError
-from .models import DnsLookupResult, HttpCheckResult, PingResult, TcpCheckResult
+from .models import (
+    DnsLookupResult,
+    HttpCheckResult,
+    PingResult,
+    TcpCheckResult,
+    TlsCertificateResult,
+)
 from .policy import DEFAULT_TCP_PORTS, ensure_destination_allowed, ensure_port_allowed
+from .tls import TlsHandshake, days_until, iso_utc, parse_certificate, tls_handshake
 from .validation import (
     DEFAULT_COUNT,
     DEFAULT_TIMEOUT_SECONDS,
@@ -54,6 +62,13 @@ Runner = Callable[[Sequence[str], float], CommandResult]
 Fetcher = Callable[[str, str, float], HttpResponse]
 Connector = Callable[[str, int, float], None]
 Clock = Callable[[], float]
+TlsFetcher = Callable[[str, str, int, float], TlsHandshake]
+WallClock = Callable[[], dt.datetime]
+DEFAULT_TLS_PORT = 443
+
+
+def utc_now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
 
 
 # --- Adaptadores reais -------------------------------------------------------
@@ -184,6 +199,8 @@ class NetDiag:
         fetcher: Fetcher = pinned_fetch,
         connector: Connector = socket_connect,
         clock: Clock = time.perf_counter,
+        tls_fetcher: TlsFetcher = tls_handshake,
+        wall_clock: WallClock = utc_now,
         allow_private: bool = False,
         tcp_ports: frozenset[int] = DEFAULT_TCP_PORTS,
     ) -> None:
@@ -192,6 +209,8 @@ class NetDiag:
         self._fetcher = fetcher
         self._connector = connector
         self._clock = clock
+        self._tls_fetcher = tls_fetcher
+        self._wall_clock = wall_clock
         self.allow_private = allow_private
         self.tcp_ports = tcp_ports
 
@@ -294,3 +313,56 @@ class NetDiag:
             return TcpCheckResult(**base, status="unreachable", elapsed_ms=None, detail=detail)
         elapsed_ms = round((self._clock() - started) * 1000, 1)
         return TcpCheckResult(**base, status="open", elapsed_ms=elapsed_ms, detail=None)
+
+    def tls_certificate_info(
+        self,
+        host: str,
+        port: int = DEFAULT_TLS_PORT,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    ) -> TlsCertificateResult:
+        normalized = validate_host(host)
+        port = validate_port(port)
+        timeout = validate_timeout(timeout_seconds)
+        ensure_port_allowed(port, self.tcp_ports)
+        address = self._resolve_allowed(normalized)[0]
+        where = f"{normalized}:{port} ({address})"
+        hint = f"Use tcp_check on port {port} to see whether the port is open at all."
+        try:
+            handshake = self._tls_fetcher(normalized, address, port, timeout)
+        except TimeoutError as exc:
+            raise ProbeError(
+                f"TLS handshake with {where} timed out after {timeout:g}s. {hint}"
+            ) from exc
+        except ssl.SSLError as exc:
+            detail = getattr(exc, "reason", None) or exc.strerror or str(exc)
+            raise ProbeError(
+                f"TLS handshake with {where} failed: {detail}. The service on this port may "
+                f"not speak TLS. {hint}"
+            ) from exc
+        except OSError as exc:
+            detail = exc.strerror or str(exc) or type(exc).__name__
+            raise ProbeError(f"Could not connect to {where}: {detail}. {hint}") from exc
+        try:
+            cert = parse_certificate(handshake.der)
+        except ValueError as exc:
+            raise ProbeError(
+                f"The certificate presented by {where} could not be decoded: {exc}"
+            ) from exc
+        now = self._wall_clock()
+        return TlsCertificateResult(
+            host=normalized,
+            address=address,
+            port=port,
+            subject=cert.subject,
+            issuer=cert.issuer,
+            serial_number=cert.serial_number,
+            not_before=iso_utc(cert.not_before),
+            not_after=iso_utc(cert.not_after),
+            days_until_expiry=days_until(cert.not_after, now),
+            expired=now > cert.not_after,
+            san_dns_names=cert.san_dns_names,
+            san_ip_addresses=cert.san_ip_addresses,
+            tls_version=handshake.tls_version,
+            trusted=handshake.verification_error is None,
+            verification_error=handshake.verification_error,
+        )

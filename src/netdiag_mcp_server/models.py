@@ -48,3 +48,28 @@ class TcpCheckResult(BaseModel):
         description="Handshake time in ms when status is open, otherwise null."
     )
     detail: str | None = Field(description="Why the port is not open (null when open).")
+
+
+class TlsCertificateResult(BaseModel):
+    host: str = Field(description="Normalized host requested by the caller (sent as TLS SNI).")
+    address: str = Field(description="IP address the TLS handshake was made with.")
+    port: int = Field(description="TCP port of the TLS service.")
+    subject: str = Field(description="Certificate subject (RFC 4514), e.g. 'CN=example.com'.")
+    issuer: str = Field(description="Certificate issuer (RFC 4514), i.e. the CA that signed it.")
+    serial_number: str = Field(description="Certificate serial number in hexadecimal.")
+    not_before: str = Field(description="Start of validity, ISO 8601 UTC.")
+    not_after: str = Field(description="End of validity (expiry), ISO 8601 UTC.")
+    days_until_expiry: int = Field(
+        description="Whole days until not_after; negative when the certificate has expired."
+    )
+    expired: bool = Field(description="True when the current time is past not_after.")
+    san_dns_names: list[str] = Field(description="DNS names in subjectAltName.")
+    san_ip_addresses: list[str] = Field(description="IP addresses in subjectAltName.")
+    tls_version: str = Field(description="Negotiated protocol, e.g. 'TLSv1.3'.")
+    trusted: bool = Field(
+        description="True when the chain is trusted by the server's system CA store and the "
+        "certificate is valid for host."
+    )
+    verification_error: str | None = Field(
+        description="Why the certificate is not trusted (null when trusted)."
+    )
