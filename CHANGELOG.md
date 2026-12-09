@@ -7,6 +7,29 @@ usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.3.0] - 2026-12-09
+
+### Adicionado
+
+- Ferramenta MCP `tls_certificate_info(host, port, timeout_seconds)`: handshake TLS com
+  o IP já validado (SNI = host) e leitura do certificado: sujeito, emissor, número de
+  série, validade, dias até vencer, SANs (DNS e IP), versão do TLS e se é confiável,
+  com o motivo quando não é. Certificado vencido, autoassinado ou de outro nome é
+  resultado, não erro.
+- Campo `address` no resultado do `http_check` (IP efetivamente contatado).
+- Passo `tls_certificate_info` no roteiro `guided_diagnosis` para alvos HTTPS.
+- ADR 0003: `cryptography` para ler certificados TLS (agora dependência direta).
+
+### Alterado
+
+- `http_check` conecta ao IP aprovado pela política, sem segunda resolução DNS
+  (elimina a janela de DNS rebinding). O nome continua no `Host`, no SNI e na
+  verificação do certificado. O adaptador deixa o `urllib` e usa `http.client`.
+- **Mudança de comportamento:** a porta da URL do `http_check` (explícita ou 80/443
+  pelo esquema) precisa estar na allowlist `NETDIAG_TCP_PORTS`; antes qualquer porta
+  era aceita. A mesma allowlist vale para o `tls_certificate_info`.
+- `User-Agent` do `http_check` passa a `netdiag-mcp-server/0.3`.
+
 ## [0.2.0] - 2026-12-07
 
 ### Adicionado
@@ -41,6 +64,7 @@ usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 - Spec OpenSpec `mcp-network-tools`, ADR 0001 e CI com ruff, pytest e
   `openspec validate --strict`.
 
-[Não lançado]: https://github.com/LuizH12380/netdiag-mcp-server/compare/v0.2.0...HEAD
+[Não lançado]: https://github.com/LuizH12380/netdiag-mcp-server/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/LuizH12380/netdiag-mcp-server/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/LuizH12380/netdiag-mcp-server/compare/cd791fe...v0.2.0
 [0.1.0]: https://github.com/LuizH12380/netdiag-mcp-server/commit/cd791fe

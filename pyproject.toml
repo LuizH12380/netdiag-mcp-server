@@ -1,6 +1,6 @@
 [project]
 name = "netdiag-mcp-server"
-version = "0.2.0"
+version = "0.3.0"
 description = "Servidor MCP de exemplo com ferramentas seguras de diagnóstico de rede (DNS, ping, TCP, HTTP) para agentes de IA."
 readme = "README.md"
 license = "MIT"
