@@ -6,6 +6,8 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from netdiag_mcp_server.tls import TlsHandshake
+
 from netdiag_mcp_server.probes import CommandResult, HttpResponse
 
 IPUTILS_OK = """\
@@ -104,3 +106,19 @@ class FakeClock:
 
 def timeout_expired(argv: list[str], timeout: float) -> subprocess.TimeoutExpired:
     return subprocess.TimeoutExpired(argv, timeout)
+
+
+@dataclass
+class FakeTlsFetcher:
+    """Simula o handshake TLS: devolve `result` ou levanta `error`."""
+
+    result: TlsHandshake | None = None
+    error: BaseException | None = None
+    calls: list[tuple[str, str, int, float]] = field(default_factory=list)
+
+    def __call__(self, host: str, address: str, port: int, timeout: float) -> TlsHandshake:
+        self.calls.append((host, address, port, timeout))
+        if self.error is not None:
+            raise self.error
+        assert self.result is not None
+        return self.result
