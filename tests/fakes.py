@@ -6,9 +6,8 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from netdiag_mcp_server.tls import TlsHandshake
-
 from netdiag_mcp_server.probes import CommandResult, HttpResponse
+from netdiag_mcp_server.tls import TlsHandshake
 
 IPUTILS_OK = """\
 PING 8.8.8.8 (8.8.8.8) 56(84) bytes of data.

@@ -6,7 +6,6 @@ import ssl
 import threading
 
 import pytest
-from netdiag_mcp_server.tls import TlsHandshake, days_until, parse_certificate, tls_handshake
 
 from netdiag_mcp_server.errors import (
     BlockedDestinationError,
@@ -16,6 +15,7 @@ from netdiag_mcp_server.errors import (
 )
 from netdiag_mcp_server.policy import DEFAULT_TCP_PORTS
 from netdiag_mcp_server.probes import NetDiag
+from netdiag_mcp_server.tls import TlsHandshake, days_until, parse_certificate, tls_handshake
 
 from .certs import make_certificate, tls_server
 from .fakes import FakeResolver, FakeTlsFetcher
