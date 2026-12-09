@@ -13,7 +13,7 @@ from .fakes import FakeConnector, FakeResolver
 
 pytestmark = pytest.mark.anyio
 
-ORDER = ["dns_lookup", "ping", "tcp_check", "http_check"]
+ORDER = ["dns_lookup", "ping", "tcp_check", "http_check", "tls_certificate_info"]
 
 
 @pytest.fixture
@@ -54,6 +54,7 @@ async def test_prompt_for_host(client):
     assert "port=443" in text
     assert "port=80" in text
     assert 'url="https://example.com/"' in text
+    assert 'tls_certificate_info host="example.com" port=443' in text
     assert "blocked" in text
 
 
@@ -62,6 +63,7 @@ async def test_prompt_for_url_uses_its_port_and_url(client):
     assert 'host="example.com"' in text
     assert "port=8443" in text
     assert 'url="https://example.com:8443/status"' in text
+    assert 'tls_certificate_info host="example.com" port=8443' in text
     _assert_in_order(text, ORDER)
 
 
@@ -69,6 +71,7 @@ async def test_prompt_for_http_url_defaults_to_port_80(client):
     text = await _prompt_text(client, "http://example.com/")
     assert "port=80" in text
     assert "port=443" not in text
+    assert "tls_certificate_info" not in text
 
 
 async def test_prompt_for_ip_literal(client):

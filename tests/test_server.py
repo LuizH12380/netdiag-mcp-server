@@ -1,12 +1,26 @@
 """Servidor MCP de ponta a ponta com o cliente oficial do SDK (in-memory) e dublês."""
 
+import datetime as dt
+
 import pytest
 from mcp import Client
 
 from netdiag_mcp_server.probes import CommandResult, HttpResponse, NetDiag
 from netdiag_mcp_server.server import build_server
+from netdiag_mcp_server.tls import TlsHandshake
 
-from .fakes import IPUTILS_OK, FakeClock, FakeConnector, FakeFetcher, FakeResolver, FakeRunner
+from .certs import make_certificate
+from .fakes import (
+    IPUTILS_OK,
+    FakeClock,
+    FakeConnector,
+    FakeFetcher,
+    FakeResolver,
+    FakeRunner,
+    FakeTlsFetcher,
+)
+
+NOW = dt.datetime(2026, 12, 9, 12, 0, tzinfo=dt.UTC)
 
 pytestmark = pytest.mark.anyio
 
@@ -27,7 +41,15 @@ def connector():
 
 
 @pytest.fixture
-async def client(runner, fetcher, connector):
+def tls_fetcher():
+    cert = make_certificate(
+        not_before=NOW - dt.timedelta(days=60), not_after=NOW + dt.timedelta(days=12)
+    )
+    return FakeTlsFetcher(TlsHandshake(cert.der, "TLSv1.3", None))
+
+
+@pytest.fixture
+async def client(runner, fetcher, connector, tls_fetcher):
     netdiag = NetDiag(
         resolver=FakeResolver(
             {
@@ -40,6 +62,8 @@ async def client(runner, fetcher, connector):
         fetcher=fetcher,
         connector=connector,
         clock=FakeClock(step=0.25),
+        tls_fetcher=tls_fetcher,
+        wall_clock=lambda: NOW,
     )
     async with Client(build_server(netdiag)) as c:
         yield c
@@ -49,9 +73,9 @@ def _text(result) -> str:
     return " ".join(getattr(block, "text", "") for block in result.content)
 
 
-async def test_lists_four_well_described_read_only_tools(client):
+async def test_lists_five_well_described_read_only_tools(client):
     tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-    assert set(tools) == {"dns_lookup", "ping", "tcp_check", "http_check"}
+    assert set(tools) == {"dns_lookup", "ping", "tcp_check", "http_check", "tls_certificate_info"}
     for tool in tools.values():
         assert tool.description and len(tool.description) > 80
         assert "NETDIAG_ALLOW_PRIVATE" in tool.description
@@ -197,3 +221,48 @@ async def test_tcp_check_blocks_metadata_endpoint(client, connector):
     assert result.is_error is True
     assert "NETDIAG_ALLOW_PRIVATE" in _text(result)
     assert connector.calls == []
+
+
+async def test_tls_certificate_info_schema(client):
+    tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+    tool = tools["tls_certificate_info"]
+    assert tool.input_schema["required"] == ["host"]
+    port = tool.input_schema["properties"]["port"]
+    assert (port["minimum"], port["maximum"], port["default"]) == (1, 65535, 443)
+    timeout = tool.input_schema["properties"]["timeout_seconds"]
+    assert (timeout["minimum"], timeout["maximum"], timeout["default"]) == (1, 10, 5)
+    assert "NETDIAG_TCP_PORTS" in tool.description
+    assert "days_until_expiry" in tool.description
+    assert set(tool.output_schema["properties"]) >= {"issuer", "not_after", "san_dns_names"}
+
+
+async def test_tls_certificate_info(client, tls_fetcher):
+    result = await client.call_tool("tls_certificate_info", {"host": "example.com"})
+    assert result.is_error is False
+    content = result.structured_content
+    assert content["address"] == "93.184.215.14"
+    assert content["issuer"] == "CN=Netdiag Test CA,O=Netdiag Tests"
+    assert (content["days_until_expiry"], content["expired"], content["trusted"]) == (
+        12,
+        False,
+        True,
+    )
+    assert content["san_dns_names"] == ["pinned.test", "www.pinned.test"]
+    assert tls_fetcher.calls == [("example.com", "93.184.215.14", 443, 5.0)]
+
+
+async def test_tls_certificate_info_blocks_private_and_disallowed_port(client, tls_fetcher):
+    blocked = await client.call_tool("tls_certificate_info", {"host": "lan.example"})
+    assert blocked.is_error is True
+    assert "NETDIAG_ALLOW_PRIVATE" in _text(blocked)
+    port = await client.call_tool("tls_certificate_info", {"host": "example.com", "port": 3306})
+    assert port.is_error is True
+    assert "NETDIAG_TCP_PORTS" in _text(port)
+    assert tls_fetcher.calls == []
+
+
+async def test_tls_certificate_info_handshake_failure_is_actionable(client, tls_fetcher):
+    tls_fetcher.error = ConnectionRefusedError(111, "Connection refused")
+    result = await client.call_tool("tls_certificate_info", {"host": "example.com"})
+    assert result.is_error is True
+    assert "tcp_check" in _text(result)
