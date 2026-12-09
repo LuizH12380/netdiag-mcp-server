@@ -14,7 +14,13 @@ from pydantic import Field
 
 from . import __version__, guide
 from .errors import NetdiagError
-from .models import DnsLookupResult, HttpCheckResult, PingResult, TcpCheckResult
+from .models import (
+    DnsLookupResult,
+    HttpCheckResult,
+    PingResult,
+    TcpCheckResult,
+    TlsCertificateResult,
+)
 from .policy import (
     ALLOW_PRIVATE_ENV,
     TCP_PORTS_ENV,
@@ -22,7 +28,7 @@ from .policy import (
     describe_ports,
     tcp_ports_from_env,
 )
-from .probes import NetDiag
+from .probes import DEFAULT_TLS_PORT, NetDiag
 from .validation import (
     DEFAULT_COUNT,
     DEFAULT_TIMEOUT_SECONDS,
@@ -44,8 +50,10 @@ INSTRUCTIONS = (
     "Safe, read-only network diagnostics. Use dns_lookup to check if a name resolves, "
     "ping to measure reachability, latency and packet loss of a host, tcp_check to see if "
     "a TCP port accepts connections, and http_check to see the HTTP status and response "
-    "time of a URL (redirects are reported, not followed). For a full diagnosis, run them "
-    f"in this order: dns_lookup -> ping -> tcp_check -> http_check (see the "
+    "time of a URL (redirects are reported, not followed), and tls_certificate_info to read "
+    "the TLS certificate of a host (issuer, expiry, SANs, trusted or not). For a full "
+    "diagnosis, run them in this order: dns_lookup -> ping -> tcp_check -> http_check -> "
+    f"tls_certificate_info for HTTPS (see the "
     f"'{guide.PROMPT_NAME}' prompt and the {guide.GUIDE_URI} resource). " + _POLICY
 )
 
@@ -85,6 +93,20 @@ def tcp_check_description(tcp_ports: frozenset[int]) -> str:
         "non-HTTP services. Only these TCP ports are allowed by this server: "
         f"{describe_ports(tcp_ports)} (configured by the operator with {TCP_PORTS_ENV}). "
         f"timeout_seconds is {MIN_TIMEOUT_SECONDS}-{MAX_TIMEOUT_SECONDS} (default 5). " + _POLICY
+    )
+
+
+def tls_certificate_info_description(tcp_ports: frozenset[int]) -> str:
+    return (
+        "Do a TLS handshake with host:port (default 443), using host as SNI, and report the "
+        "server certificate: subject, issuer, serial_number, not_before/not_after (UTC), "
+        "days_until_expiry (negative when expired), expired, SAN DNS names and IPs, the TLS "
+        "version, and trusted (valid chain and name for the server's system CA store) with "
+        "verification_error when it is not. Expired, self-signed or wrong-name certificates "
+        "are normal results, not errors. Nothing is sent after the handshake. Only these "
+        f"ports are allowed: {describe_ports(tcp_ports)} (configured by the operator with "
+        f"{TCP_PORTS_ENV}). timeout_seconds is {MIN_TIMEOUT_SECONDS}-{MAX_TIMEOUT_SECONDS} "
+        "(default 5). " + _POLICY
     )
 
 
@@ -183,6 +205,34 @@ def build_server(netdiag: NetDiag) -> MCPServer:
     ) -> HttpCheckResult:
         return _call(netdiag.http_check, url, timeout_seconds)
 
+    @mcp.tool(
+        title="TLS certificate info",
+        description=tls_certificate_info_description(netdiag.tcp_ports),
+        annotations=_READ_ONLY,
+    )
+    def tls_certificate_info(
+        host: HostParam,
+        port: Annotated[
+            int,
+            Field(
+                description="TCP port of the TLS service, e.g. 443 or 8443. Must be in the "
+                "server allowlist.",
+                ge=MIN_PORT,
+                le=MAX_PORT,
+            ),
+        ] = DEFAULT_TLS_PORT,
+        timeout_seconds: Annotated[
+            float,
+            Field(
+                description="Maximum time to wait for the TLS handshake "
+                f"({MIN_TIMEOUT_SECONDS}-{MAX_TIMEOUT_SECONDS} seconds).",
+                ge=MIN_TIMEOUT_SECONDS,
+                le=MAX_TIMEOUT_SECONDS,
+            ),
+        ] = DEFAULT_TIMEOUT_SECONDS,
+    ) -> TlsCertificateResult:
+        return _call(netdiag.tls_certificate_info, host, port, timeout_seconds)
+
     @mcp.prompt(
         name=guide.PROMPT_NAME,
         title="Guided network diagnosis",
@@ -212,7 +262,7 @@ def build_server(netdiag: NetDiag) -> MCPServer:
         name="policy",
         title="Effective netdiag policy",
         description="Whether non-public destinations are allowed and which TCP ports "
-        "tcp_check may probe on this server.",
+        "tcp_check, http_check and tls_certificate_info may use on this server.",
         mime_type="application/json",
     )
     def policy() -> str:

@@ -71,7 +71,7 @@ async def test_prompt_for_http_url_defaults_to_port_80(client):
     text = await _prompt_text(client, "http://example.com/")
     assert "port=80" in text
     assert "port=443" not in text
-    assert "tls_certificate_info" not in text
+    assert "tls_certificate_info host=" not in text
 
 
 async def test_prompt_for_ip_literal(client):
